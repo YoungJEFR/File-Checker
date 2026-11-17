@@ -34,6 +34,7 @@ public final class WatchRegistrar {
 
         try (Stream<Path> paths = directoryWalker.walk(root)) {
             Iterator<Path> directories = paths
+                    .filter(path -> !Files.isSymbolicLink(path))
                     .filter(Files::isDirectory)
                     .iterator();
 

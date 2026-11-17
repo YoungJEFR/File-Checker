@@ -21,6 +21,7 @@ public class FileScanner {
             throws InterruptedException, IOException {
         try (Stream<Path> stream = Files.walk(root)) {
             Iterator<Path> iterator = stream
+                    .filter(path -> !Files.isSymbolicLink(path))
                     .filter(Files::isRegularFile)
                     .filter(this::isMarkdown)
                     .iterator();

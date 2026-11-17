@@ -63,7 +63,12 @@ public class FileProcessorTest {
     }
 
     @Test
-    void replacingIndexedFileWithDirectoryShouldRemoveEntryWithoutRecovery() {
+    void processShouldRejectFileReplacedWithDirectory() throws IOException {
+        Path path = Files.writeString(tempDir.resolve("replaced.md"), "content");
+        FileTask task = new FileTask(path, ChangeType.MODIFIED);
+        Files.delete(path);
+        Files.createDirectory(path);
 
+        assertThrows(NotRegularFileException.class, () -> FileProcessor.process(task));
     }
 }

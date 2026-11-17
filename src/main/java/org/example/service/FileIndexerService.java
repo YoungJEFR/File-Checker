@@ -17,6 +17,7 @@ import org.example.watcher.FileWatcher;
 import org.example.watcher.WatchRegistrar;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -260,6 +261,10 @@ public class FileIndexerService implements AutoCloseable {
             indexerState = FileIndexerState.STARTING;
         }
         try {
+            if (Files.isSymbolicLink(root)) {
+                throw new IllegalArgumentException("Symbolic links are not supported " + root.toString());
+            }
+
             synchronized (lifecycleLock) {
                 if (indexerState != FileIndexerState.STARTING) {
                     return;

@@ -1,5 +1,6 @@
 package org.example.service;
 
+import example.support.SymbolicLinks;
 import org.example.filescanner.FileScanner;
 import org.example.processor.FileIndex;
 import org.example.processor.FileProcessor;
@@ -12,6 +13,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.lang.reflect.Field;
 import java.nio.file.FileSystems;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.WatchKey;
 import java.nio.file.WatchService;
@@ -19,6 +21,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
 
@@ -28,6 +32,50 @@ import static org.junit.jupiter.api.Assertions.*;
 class WatchRegistrationFailureTest {
     @TempDir
     Path tempDir;
+
+    @Test
+    void symbolicRootShouldFailBeforeStartingThreadsAndCloseExecutors() throws Exception {
+        Path target = Files.createDirectory(tempDir.resolve("target"));
+        Path link = SymbolicLinks.create(tempDir.resolve("root-link"), target);
+
+        assertSymbolicRootRejected(new FileIndexerService(2, link, 3));
+    }
+
+    @Test
+    void directoryReplacedWithLinkAfterConstructionShouldBeRejectedAtStart() throws Exception {
+        Path target = Files.createDirectory(tempDir.resolve("target"));
+        // Проверяем системное право до создания сервиса, чтобы пропуск теста не оставил ресурсы.
+        Path probe = SymbolicLinks.create(tempDir.resolve("probe"), target);
+        Files.delete(probe);
+        Path root = Files.createDirectory(tempDir.resolve("root"));
+        try (FileIndexerService service = new FileIndexerService(2, root, 3)) {
+            Files.delete(root);
+            SymbolicLinks.create(root, target);
+
+            assertSymbolicRootRejected(service);
+        }
+    }
+
+    private static void assertSymbolicRootRejected(FileIndexerService service) throws Exception {
+        try (service) {
+            IllegalArgumentException failure = assertThrows(IllegalArgumentException.class, service::start);
+            ExecutionException terminationFailure = assertThrows(ExecutionException.class,
+                    () -> service.getTermination().get(2, TimeUnit.SECONDS));
+            assertSame(failure, terminationFailure.getCause());
+            assertEquals(FileIndexerState.STOPPED, field(service, "indexerState"));
+            for (Thread worker : (Thread[]) field(service, "workers")) {
+                assertEquals(Thread.State.NEW, worker.getState(), "Worker не должен запускаться");
+            }
+            for (String name : List.of("watcherThread", "producerThread", "watcherSupervisorThread")) {
+                assertEquals(Thread.State.NEW, ((Thread) field(service, name)).getState(),
+                        name + " не должен запускаться с корнем-ссылкой");
+            }
+            for (String name : List.of("debounceExecutor", "rescanExecutor", "recoveryExecutor")) {
+                assertTrue(((ExecutorService) field(service, name)).isTerminated(),
+                        name + " не завершён после отказа запуска");
+            }
+        }
+    }
 
     @Test
     void runtimeRegistrationFailureShouldFailStartAndTerminateServiceResources() throws Exception {

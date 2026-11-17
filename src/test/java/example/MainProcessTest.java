@@ -1,5 +1,6 @@
 package example;
 
+import example.support.SymbolicLinks;
 import org.example.Main;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -66,6 +67,23 @@ class MainProcessTest {
         assertEquals(1, occurrences(output, "Directory watcher started"));
         assertTrue(output.contains("found.md"));
         assertEquals(1, occurrences(output, "Итоговое состояние:"));
+    }
+
+    @Test
+    void symbolicRootShouldBeRejectedAndNextRegularDirectoryShouldStart() throws Exception {
+        Path target = directoryWithFile("target", "must-not-index.md");
+        Path link = SymbolicLinks.create(tempDir.resolve("root-link"), target);
+        Path valid = directoryWithFile("valid", "valid.md");
+
+        String output = runToEof(link + "\n" + valid + "\n");
+
+        assertTrue(output.contains("Symbolic links are not supported"));
+        assertTrue(occurrences(output, "Введите путь к папке:") >= 2);
+        assertEquals(1, occurrences(output, "Directory watcher started"));
+        assertEquals(1, occurrences(output, "Итоговое состояние:"));
+        assertTrue(output.contains("valid.md"));
+        assertFalse(output.contains("must-not-index.md"),
+                "Содержимое цели корневой ссылки не должно индексироваться");
     }
 
     @Test

@@ -69,6 +69,15 @@ public class FileWatcher implements Runnable {
                     Path changedPath = (Path) event.context();
                     Path fullPath = directory.resolve(changedPath);
 
+                    if (Files.isSymbolicLink(fullPath)) {
+                        if (kind == StandardWatchEventKinds.ENTRY_MODIFY ||
+                                kind == StandardWatchEventKinds.ENTRY_CREATE) {
+                            debounce.debounceCancel(fullPath);
+                            taskRouter.route(new FileTask(fullPath, ChangeType.DELETED));
+                            continue;
+                        }
+                    }
+
                     if (kind == StandardWatchEventKinds.ENTRY_CREATE
                             && Files.isDirectory(fullPath)) {
                         try {

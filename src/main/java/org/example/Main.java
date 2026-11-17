@@ -69,7 +69,10 @@ public class Main {
                     continue;
                 }
 
-
+                if (Files.isSymbolicLink(root)) {
+                    System.out.println("Symbolic links are not supported");
+                    continue;
+                }
 
                 if (!Files.isDirectory(root)) {
                     System.out.println("Папка не найдена");
