@@ -282,21 +282,48 @@ public class FileIndexerService implements AutoCloseable {
                 throw (RuntimeException) startupFailure;
             }
 
+            synchronized (lifecycleLock) {
+                if (indexerState != FileIndexerState.STARTING) {
+                    return;
+                }
+                watcherSupervisorThread.start();
+            }
+
             runInitialScan();
 
             awaitInitialProcessing();
 
             synchronized (lifecycleLock) {
+                throwIfStartupFailed();
+
                 if (indexerState == FileIndexerState.STARTING) {
                     indexerState = FileIndexerState.RUNNING;
-                    watcherSupervisorThread.start();
                 }
             }
         } catch (InterruptedException | IOException | RuntimeException e) {
             terminationFailure.compareAndSet(null, e);
             shutdown();
-            throw e;
+
+            throwIfStartupFailed();
         }
+    }
+
+    private void throwIfStartupFailed()
+            throws IOException, InterruptedException {
+        Throwable cause = terminationFailure.get();
+
+        switch (cause) {
+            case null -> {
+                return;
+            }
+            case IOException ioException -> throw ioException;
+            case RuntimeException runtimeException -> throw runtimeException;
+            case InterruptedException interruptedException -> throw interruptedException;
+            default -> {
+                throw new IllegalStateException(cause);
+            }
+        }
+
     }
 
     private void startWorkers() {
@@ -426,8 +453,6 @@ public class FileIndexerService implements AutoCloseable {
                     wasInterrupted = true;
                 }
             }
-
-
         }
 
         if (wasInterrupted) {
@@ -444,7 +469,7 @@ public class FileIndexerService implements AutoCloseable {
         recoveryExecutor.shutdownNow();
 
         if (!recoveryExecutor.awaitTermination(1, TimeUnit.SECONDS)) {
-           throw new IllegalStateException("Scheduled не смог завершится");
+            throw new IllegalStateException("Scheduled не смог завершится");
         }
     }
 
@@ -596,7 +621,6 @@ public class FileIndexerService implements AutoCloseable {
             throw new InterruptedException();
         }
     }
-
 
     private void interruptAndJoin(Thread thread)
             throws InterruptedException {
