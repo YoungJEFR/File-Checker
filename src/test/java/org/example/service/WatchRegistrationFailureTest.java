@@ -19,6 +19,7 @@ import java.nio.file.WatchKey;
 import java.nio.file.WatchService;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ExecutionException;
@@ -91,8 +92,9 @@ class WatchRegistrationFailureTest {
         ).onClose(() -> streamClosed.set(true)));
         FileScanner scanner = new FileScanner() {
             @Override
-            public void scanFile(Path root, FileHandler handler) {
+            public Set<Path> scanFile(Path root, FileHandler handler) {
                 initialScanCalled.set(true);
+                return Set.of();
             }
         };
         FileIndexerService service = new FileIndexerService(
@@ -153,8 +155,9 @@ class WatchRegistrationFailureTest {
         WatchRegistrar registrar = failingRegistrar(registrations, expected, streamClosed);
         FileScanner scanner = new FileScanner() {
             @Override
-            public void scanFile(Path root, FileHandler handler) {
+            public Set<Path> scanFile(Path root, FileHandler handler) {
                 initialScanCalled.set(true);
+                return Set.of();
             }
         };
         FileIndexerService service = new FileIndexerService(

@@ -42,7 +42,8 @@ public class FileWatcher implements Runnable {
     public void watch()
             throws IOException, InterruptedException {
         try (WatchService watcher = FileSystems.getDefault().newWatchService()) {
-            watchRegistrar.registerRecursively(path, watcher);
+            registerRoot(watcher);
+            watchRegistrar.unavailableDirectories().forEach(reconciliationService::retryUnavailablePath);
 
             watcherReady.countDown();
             System.out.println("Directory watcher started, all directory is registered");
@@ -85,7 +86,12 @@ public class FileWatcher implements Runnable {
                             requestRescan(fullPath);
                         } catch (NoSuchFileException e) {
                             reconciliationService.request(directory);
+                        } catch (AccessDeniedException e) {
+                            watchRegistrar.deferRegistration(fullPath);
                         }
+                        watchRegistrar.unavailableDirectories().stream()
+                                .filter(candidate -> candidate.startsWith(fullPath))
+                                .forEach(reconciliationService::retryUnavailablePath);
                         continue;
                     } else if (kind == StandardWatchEventKinds.ENTRY_DELETE) {
                         reconciliationService.request(directory);
@@ -133,6 +139,23 @@ public class FileWatcher implements Runnable {
 
     private void requestRescan(Path path) {
         reconciliationService.request(path);
+    }
+
+    private void registerRoot(WatchService watcher) throws IOException, InterruptedException {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                watchRegistrar.registerRecursively(path, watcher);
+                if (watchRegistrar.isEmpty()) {
+                    throw new NotDirectoryException(path.toString());
+                }
+                return;
+            } catch (AccessDeniedException e) {
+                if (attempt == 3) {
+                    throw e;
+                }
+                Thread.sleep(200);
+            }
+        }
     }
 
     void handleModify(Path fullPath) {

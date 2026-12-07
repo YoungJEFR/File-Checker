@@ -16,6 +16,7 @@ import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -59,7 +60,7 @@ class FileIndexerServiceStartupSupervisionTest {
         AtomicInteger scanCalls = new AtomicInteger();
         FileScanner scanner = new FileScanner() {
             @Override
-            public void scanFile(Path directory, FileHandler handler) throws InterruptedException {
+            public Set<Path> scanFile(Path directory, FileHandler handler) throws InterruptedException {
                 if (scanCalls.incrementAndGet() == 1) {
                     initialScanEntered.countDown();
                     try {
@@ -71,6 +72,7 @@ class FileIndexerServiceStartupSupervisionTest {
                 } else {
                     throw reconciliationFailure;
                 }
+                return Set.of();
             }
         };
         WatchRegistrar registrar = new WatchRegistrar(new ConcurrentHashMap<>(), directory -> {
@@ -149,12 +151,13 @@ class FileIndexerServiceStartupSupervisionTest {
         CountDownLatch allowProcessing = new CountDownLatch(1);
         FileScanner scanner = new FileScanner() {
             @Override
-            public void scanFile(Path directory, FileHandler handler) throws InterruptedException {
+            public Set<Path> scanFile(Path directory, FileHandler handler) throws InterruptedException {
                 if (scans.incrementAndGet() == 1) {
                     handler.handle(file);
                 } else {
                     throw reconciliationFailure;
                 }
+                return Set.of();
             }
         };
         WatchRegistrar registrar = new WatchRegistrar(new ConcurrentHashMap<>(), directory -> {

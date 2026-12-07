@@ -46,13 +46,13 @@ class FileIndexerServiceLifecycleTest {
         CountDownLatch failedScanEntered = new CountDownLatch(1);
         FileScanner scanner = new FileScanner() {
             @Override
-            public void scanFile(Path root, FileHandler handler)
+            public Set<Path> scanFile(Path root, FileHandler handler)
                     throws IOException, InterruptedException {
                 if (failScan.get()) {
                     failedScanEntered.countDown();
                     throw expected;
                 }
-                super.scanFile(root, handler);
+                return super.scanFile(root, handler);
             }
         };
         FileIndexerService service = new FileIndexerService(
@@ -199,11 +199,12 @@ class FileIndexerServiceLifecycleTest {
         AtomicReference<Throwable> shutdownFailure = new AtomicReference<>();
         FileScanner scanner = new FileScanner() {
             @Override
-            public void scanFile(Path root, FileHandler handler) throws InterruptedException {
+            public Set<Path> scanFile(Path root, FileHandler handler) throws InterruptedException {
                 handler.handle(first);
                 processorEntered.await();
                 handler.handle(second);
                 // В отличие от теста с третьим файлом, Producer здесь заканчивает работу.
+                return Set.of();
             }
         };
         FileIndexerService service = new FileIndexerService(1, tempDir, 3, 1, task -> {
@@ -324,7 +325,7 @@ class FileIndexerServiceLifecycleTest {
         IllegalStateException expected = new IllegalStateException("Unexpected scan failure");
         FileScanner scanner = new FileScanner() {
             @Override
-            public void scanFile(Path root, FileHandler handler) {
+            public Set<Path> scanFile(Path root, FileHandler handler) {
                 throw expected;
             }
         };
@@ -357,13 +358,14 @@ class FileIndexerServiceLifecycleTest {
 
         FileScanner scanner = new FileScanner() {
             @Override
-            public void scanFile(Path root, FileHandler handler)
+            public Set<Path> scanFile(Path root, FileHandler handler)
                     throws InterruptedException {
                 handler.handle(first);
                 processorEntered.await();
                 handler.handle(second); // Worker занят первым: второй занимает очередь.
                 thirdRouteStarted.countDown();
                 handler.handle(third); // Настоящий router.route() блокируется в put().
+                return Set.of();
             }
         };
         FileIndexerService service = new FileIndexerService(
@@ -767,7 +769,7 @@ class FileIndexerServiceLifecycleTest {
         AtomicBoolean scannerCalled = new AtomicBoolean();
         FileScanner scanner = new FileScanner() {
             @Override
-            public void scanFile(Path directory, FileHandler handler)
+            public Set<Path> scanFile(Path directory, FileHandler handler)
                     throws IOException, InterruptedException {
                 scannerCalled.set(true);
                 // Ошибка возникает после передачи части файлов в очередь.

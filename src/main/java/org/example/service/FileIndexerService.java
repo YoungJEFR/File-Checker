@@ -140,7 +140,8 @@ public class FileIndexerService implements AutoCloseable {
                 new DirectoryReconciler(
                         fileScanner,
                         fileIndex,
-                        taskRouter
+                        taskRouter,
+                        watchRegistrar
                 );
 
         reconciliationService =
@@ -183,7 +184,8 @@ public class FileIndexerService implements AutoCloseable {
         this.producer = new FileProducer(
                 this.root,
                 taskRouter,
-                fileScanner
+                fileScanner,
+                reconciliationService::retryUnavailablePath
         );
 
         producerThread =

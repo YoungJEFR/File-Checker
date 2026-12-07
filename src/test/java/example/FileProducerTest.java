@@ -11,14 +11,17 @@ import org.junit.jupiter.api.Timeout;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -33,7 +36,7 @@ class FileProducerTest {
         IOException expected = new IOException("Scan failed");
         FileScanner scanner = new FileScanner() {
             @Override
-            public void scanFile(Path directory, FileHandler handler) throws IOException {
+            public Set<Path> scanFile(Path directory, FileHandler handler) throws IOException {
                 throw expected;
             }
         };
@@ -53,7 +56,7 @@ class FileProducerTest {
         IOException expected = new IOException("Lazy traversal failed");
         FileScanner scanner = new FileScanner() {
             @Override
-            public void scanFile(Path directory, FileHandler handler) {
+            public Set<Path> scanFile(Path directory, FileHandler handler) {
                 throw new UncheckedIOException(expected);
             }
         };
@@ -74,11 +77,12 @@ class FileProducerTest {
         Path second = root.resolve("second.md");
         FileScanner scanner = new FileScanner() {
             @Override
-            public void scanFile(Path directory, FileHandler handler)
+            public Set<Path> scanFile(Path directory, FileHandler handler)
                     throws InterruptedException {
                 assertEquals(root, directory);
                 handler.handle(first);
                 handler.handle(second);
+                return Set.of();
             }
         };
         FileProducer producer = new FileProducer(root, router, scanner);
@@ -99,7 +103,7 @@ class FileProducerTest {
         IllegalStateException expected = new IllegalStateException("Unexpected scanner failure");
         FileProducer producer = new FileProducer(root, router, new FileScanner() {
             @Override
-            public void scanFile(Path directory, FileHandler handler) {
+            public Set<Path> scanFile(Path directory, FileHandler handler) {
                 throw expected;
             }
         });
@@ -117,7 +121,7 @@ class FileProducerTest {
         InterruptedException expected = new InterruptedException("Scan interrupted");
         FileProducer producer = new FileProducer(root, router, new FileScanner() {
             @Override
-            public void scanFile(Path directory, FileHandler handler) throws InterruptedException {
+            public Set<Path> scanFile(Path directory, FileHandler handler) throws InterruptedException {
                 throw expected;
             }
         });
@@ -144,8 +148,9 @@ class FileProducerTest {
     void completingReturnedFutureShouldNotCompleteProducer() throws Exception {
         FileProducer producer = new FileProducer(root, router, new FileScanner() {
             @Override
-            public void scanFile(Path directory, FileHandler handler) {
+            public Set<Path> scanFile(Path directory, FileHandler handler) {
                 // Пустое сканирование успешно завершится только после запуска Producer.
+                return Set.of();
             }
         });
         producer.getCompletionFuture().complete(null);
@@ -157,7 +162,83 @@ class FileProducerTest {
         assertNull(actualCompletion.get(1, TimeUnit.SECONDS));
     }
 
-    private static void runAndJoin(FileProducer producer) throws Exception {
+    @Test
+    void accessDeniedThenSuccessShouldRouteFileOnceAndStopRetrying() throws Exception {
+        AtomicInteger attempts = new AtomicInteger();
+        Path file = root.resolve("note.md");
+        FileScanner scanner = new FileScanner() {
+            @Override
+            public Set<Path> scanFile(Path directory, FileHandler handler)
+                    throws IOException, InterruptedException {
+                if (attempts.incrementAndGet() == 1) {
+                    throw new AccessDeniedException(directory.toString());
+                }
+                handler.handle(file);
+                return Set.of();
+            }
+        };
+        FileProducer producer = new FileProducer(root, router, scanner);
+
+        runAndJoin(producer);
+
+        assertNull(producer.getCompletionFuture().get(1, TimeUnit.SECONDS));
+        assertNull(producer.getScanFailure());
+        assertEquals(2, attempts.get());
+        assertEquals(List.of(new FileTask(file, ChangeType.CREATED)), List.copyOf(queue));
+    }
+
+    @Test
+    void repeatedAccessDeniedShouldStopAfterThreeAttemptsAndReportLastFailure() throws Exception {
+        AtomicInteger attempts = new AtomicInteger();
+        AccessDeniedException lastFailure = new AccessDeniedException(root.toString());
+        FileScanner scanner = new FileScanner() {
+            @Override
+            public Set<Path> scanFile(Path directory, FileHandler handler) throws IOException {
+                if (attempts.incrementAndGet() == 3) {
+                    throw lastFailure;
+                }
+                throw new AccessDeniedException(directory.toString());
+            }
+        };
+        FileProducer producer = new FileProducer(root, router, scanner);
+
+        runAndJoin(producer);
+
+        ExecutionException failure = assertThrows(ExecutionException.class,
+                () -> producer.getCompletionFuture().get(1, TimeUnit.SECONDS));
+        assertSame(lastFailure, failure.getCause());
+        assertSame(lastFailure, producer.getScanFailure());
+        assertEquals(3, attempts.get());
+        assertTrue(queue.isEmpty());
+    }
+
+    @Test
+    void pendingInterruptAtRetryDelayShouldAbortBeforeSecondScan() throws Exception {
+        AtomicInteger attempts = new AtomicInteger();
+        FileScanner scanner = new FileScanner() {
+            @Override
+            public Set<Path> scanFile(Path directory, FileHandler handler) throws IOException {
+                attempts.incrementAndGet();
+                Thread.currentThread().interrupt();
+                throw new AccessDeniedException(directory.toString());
+            }
+        };
+        FileProducer producer = new FileProducer(root, router, scanner);
+        AtomicBoolean interruptRestored = new AtomicBoolean();
+
+        runAndJoin(() -> {
+            producer.run();
+            interruptRestored.set(Thread.currentThread().isInterrupted());
+        });
+
+        ExecutionException failure = assertThrows(ExecutionException.class,
+                () -> producer.getCompletionFuture().get(1, TimeUnit.SECONDS));
+        assertInstanceOf(InterruptedException.class, failure.getCause());
+        assertEquals(1, attempts.get());
+        assertTrue(interruptRestored.get());
+    }
+
+    private static void runAndJoin(Runnable producer) throws Exception {
         java.util.concurrent.atomic.AtomicReference<Throwable> uncaught =
                 new java.util.concurrent.atomic.AtomicReference<>();
         Thread thread = new Thread(producer, "ProducerTest");

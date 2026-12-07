@@ -14,8 +14,10 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.lang.reflect.Field;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -360,6 +362,85 @@ class DirectoryReconciliationServiceTest {
         return Map.copyOf((Map<?, ?>) field.get(service));
     }
 
+    @Test
+    void nestedDenialShouldRetryOncePerTimerAndStopAfterThreeAttempts() throws Exception {
+        Path child = tempDir.resolve("blocked");
+        AtomicInteger attempts = new AtomicInteger();
+        ManualRetryScheduler scheduler = new ManualRetryScheduler();
+        DirectoryReconciler reconciler = new ControlledDirectoryReconciler(ignored -> { }) {
+            @Override
+            public Set<Path> reconcile(Path directory) throws IOException {
+                if (directory.equals(child)) {
+                    attempts.incrementAndGet();
+                    throw new AccessDeniedException(directory.toString());
+                }
+                return Set.of(child);
+            }
+        };
+        DirectoryReconciliationService service = new DirectoryReconciliationService(
+                executor, reconciler, scheduler, Duration.ofMinutes(1));
+        try {
+            service.request(tempDir);
+            awaitExecutor();
+            service.request(tempDir);
+            awaitExecutor();
+            assertEquals(1, scheduler.getQueue().size());
+            assertEquals(0, attempts.get());
+
+            for (int attempt = 1; attempt <= 3; attempt++) {
+                scheduler.fireNext();
+                awaitExecutor();
+                assertEquals(attempt, attempts.get());
+            }
+
+            assertTrue(scheduler.getQueue().isEmpty());
+            assertTrue(statusesOf(service).isEmpty());
+            assertFalse(service.getTerminationFuture().isDone());
+        } finally {
+            service.shutdown();
+        }
+    }
+
+    @Test
+    void normalSuccessShouldCancelPendingRetryAndShutdownShouldCancelNewTimers() throws Exception {
+        ManualRetryScheduler scheduler = new ManualRetryScheduler();
+        AtomicInteger passes = new AtomicInteger();
+        DirectoryReconciliationService service = new DirectoryReconciliationService(
+                executor, new ControlledDirectoryReconciler(ignored -> passes.incrementAndGet()),
+                scheduler, Duration.ofMinutes(1));
+        try {
+            service.retryUnavailablePath(tempDir);
+            assertEquals(1, scheduler.getQueue().size());
+            service.request(tempDir);
+            awaitExecutor();
+            assertEquals(1, passes.get());
+            assertTrue(scheduler.getQueue().isEmpty());
+
+            service.retryUnavailablePath(tempDir);
+            assertEquals(1, scheduler.getQueue().size());
+            service.shutdown();
+            service.retryUnavailablePath(tempDir);
+            assertTrue(scheduler.isShutdown());
+            assertTrue(scheduler.getQueue().isEmpty());
+        } finally {
+            service.shutdown();
+        }
+    }
+
+    private static final class ManualRetryScheduler extends ScheduledThreadPoolExecutor {
+        ManualRetryScheduler() {
+            super(1);
+            setRemoveOnCancelPolicy(true);
+        }
+
+        void fireNext() {
+            Runnable timer = getQueue().peek();
+            assertNotNull(timer);
+            assertTrue(getQueue().remove(timer));
+            timer.run();
+        }
+    }
+
     private DirectoryReconciliationService service(
             ReconciliationAction action
     ) {
@@ -396,9 +477,10 @@ class DirectoryReconciliationServiceTest {
         }
 
         @Override
-        public void reconcile(Path directory)
+        public Set<Path> reconcile(Path directory)
                 throws IOException, InterruptedException {
             action.run(directory);
+            return Set.of();
         }
     }
 }

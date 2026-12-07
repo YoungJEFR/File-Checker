@@ -226,11 +226,11 @@ class InitialScanConcurrencyTest {
         }
 
         @Override
-        public void scanFile(Path root, FileHandler handler)
+        public Set<Path> scanFile(Path root, FileHandler handler)
                 throws InterruptedException, IOException {
             scanStarted.countDown();
             allowScan.await();
-            super.scanFile(root, handler);
+            return super.scanFile(root, handler);
         }
     }
 

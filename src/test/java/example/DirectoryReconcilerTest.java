@@ -83,6 +83,43 @@ class DirectoryReconcilerTest {
         ));
     }
 
+    @Test
+    void shouldSkipUnavailablePathsAndTheirDescendants() throws Exception {
+        Path directory = tempDir;
+        Path unavailableDirectory = directory.resolve("docs");
+        Path unavailableFile = directory.resolve("unreadable.md");
+        Path indexedDescendant = unavailableDirectory.resolve("archive/a.md");
+        Path indexedNeighbor = directory.resolve("docs-old/b.md");
+        Path scannedDescendant = unavailableDirectory.resolve("found-before-failure.md");
+        Path scannedNeighbor = directory.resolve("notes/new.md");
+
+        FileIndex index = new FileIndex();
+        index.addToMap(fileInfo(indexedDescendant));
+        index.addToMap(fileInfo(unavailableFile));
+        index.addToMap(fileInfo(indexedNeighbor));
+        FileScanner scanner = new FileScanner() {
+            @Override
+            public Set<Path> scanFile(Path root, FileHandler handler) throws InterruptedException {
+                handler.handle(scannedDescendant);
+                handler.handle(scannedNeighbor);
+                return Set.of(unavailableDirectory, unavailableFile);
+            }
+        };
+        BlockingQueue<WorkerTask> queue = new ArrayBlockingQueue<>(10);
+        DirectoryReconciler reconciler = new DirectoryReconciler(
+                scanner, index, new TaskRouter(List.of(queue))
+        );
+
+        Set<Path> unavailablePaths = reconciler.reconcile(directory);
+
+        assertEquals(Set.of(unavailableDirectory, unavailableFile), unavailablePaths);
+        Set<Path> routedPaths = queue.stream()
+                .map(FileTask.class::cast)
+                .map(FileTask::path)
+                .collect(Collectors.toSet());
+        assertEquals(Set.of(indexedNeighbor, scannedNeighbor), routedPaths);
+    }
+
     private FileInfo fileInfo(Path path) {
         return new FileInfo(
                 FileTime.fromMillis(0),

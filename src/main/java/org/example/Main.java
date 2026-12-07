@@ -17,7 +17,8 @@ public class Main {
     private static final int MAX_RECOVERY_ATTEMPTS = 3;
     private final static BlockingQueue<MainEvent> events = new LinkedBlockingQueue<>();
     private final static Thread consoleLineThread = new Thread(() -> {
-        Scanner scanner = new Scanner(System.in);
+        var console = System.console();
+        Scanner scanner = console == null ? new Scanner(System.in) : new Scanner(console.reader());
 
         try {
             while (scanner.hasNextLine()) {
