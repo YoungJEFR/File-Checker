@@ -8,7 +8,7 @@
 в памяти, следит за изменениями через `WatchService` и восстанавливает индекс
 после временных ошибок или потерянных событий.
 
-[Скачать File Indexer для Windows x64](https://github.com/YoungJEFR/File-Checker-/releases/download/v1.0.0/FileIndexer-1.0.0-windows-x64.zip)
+[Скачать File Indexer для Windows x64](https://github.com/YoungJEFR/File-Checker/releases/download/v1.0.0/FileIndexer-1.0.0-windows-x64.zip)
 
 Проект развивается поэтапно: каждый механизм добавляется для решения конкретной
 проблемы многопоточного приложения. Подробный учебный план находится в
@@ -351,7 +351,7 @@ future не завершает; обработанные `IOException` и `Unche
 
 ### Windows x64
 
-1. Скачайте [архив релиза](https://github.com/YoungJEFR/File-Checker-/releases/tag/v1.0.0)
+1. Скачайте [архив релиза](https://github.com/YoungJEFR/File-Checker/releases/tag/v1.0.0)
    и полностью распакуйте его.
 2. Откройте папку `FileIndexer` и запустите `FileIndexer.exe`.
 3. В открывшейся консоли введите путь к папке с Markdown-файлами.
